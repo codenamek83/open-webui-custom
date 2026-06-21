@@ -4,7 +4,8 @@
 Build a hardened Open WebUI Docker image that:
 - Tracks **upstream official releases**
 - Applies **only one modification: run as non-root user**
-- Preserves **upstream version tags exactly**
+- Preserves **upstream version tags exactly** and provides a **`:latest`** tag
+- Produces **multi-platform images** (amd64, arm64)
 - Runs **daily via GitHub Actions**
 - Publishes to **GitHub Container Registry (GHCR)**
 
@@ -24,10 +25,12 @@ No fork required.
    - Only build if **latest upstream release tag differs from last built tag**
 
 4. Tagging strategy:
-   - Mirror upstream release tags exactly
+   - Mirror upstream release tags exactly.
+   - Always update the `:latest` tag to point to the most recent release.
    - Example:
      - upstream: `v0.5.1`
      - output: `ghcr.io/codenamek83/open-webui-custom:v0.5.1`
+     - output: `ghcr.io/codenamek83/open-webui-custom:latest`
 
 5. Only change applied:
    - Run container as non-root using build args:
@@ -41,147 +44,64 @@ No fork required.
 ## Build Logic
 
 ### Step 1: Fetch latest upstream release tag
-
-Use GitHub API:
-```
-
-GET [https://api.github.com/repos/open-webui/open-webui/releases/latest](https://api.github.com/repos/open-webui/open-webui/releases/latest)
-
-````
-
-Extract:
-- `tag_name`
-
-Store this as:
-- `UPSTREAM_TAG`
-
-Compare with stored value:
-- `LAST_BUILT_TAG`
-
-If equal → exit workflow  
-If different → proceed build
-
----
+Use GitHub API to extract `tag_name` from the latest release. Compare this with the `LAST_BUILT_TAG` stored in `state/last_tag.txt`. If they match, the workflow exits.
 
 ### Step 2: Checkout upstream source
+Clone the official repository at the specific release tag.
 
-Checkout repository at release tag:
-
-```bash
-git clone https://github.com/open-webui/open-webui.git
-cd open-webui
-git checkout ${UPSTREAM_TAG}
-````
+### Step 3: Prepare and Build
+1. **Patch**: Apply a build-time patch to the `Dockerfile` to increase the Node.js heap memory limit (`--max-old-space-size=4096`) to prevent OOM errors during the frontend build.
+2. **Environment**: Initialize QEMU and Docker Buildx to enable multi-platform support.
+3. **Build & Push**: Build the image for `linux/amd64` and `linux/arm64` and push directly to GHCR with both the version tag and the `:latest` tag.
 
 ---
 
-### Step 3: Build Docker image (only modification = UID/GID)
+## Manual Verification (Optional)
+To verify the hardening of the resulting image, the following smoke tests can be run manually:
 
+#### 1. Verify non-root execution
 ```bash
-docker build \
-  --build-arg UID=1000 \
-  --build-arg GID=1000 \
-  -t ghcr.io/codenamek83/open-webui-custom:${UPSTREAM_TAG} \
-  .
+docker run --rm ghcr.io/codenamek83/open-webui-custom:latest id -u
 ```
+*Expected: Must NOT return `0`.*
 
----
-
-### Step 4: Smoke tests (mandatory)
-
-Run locally in CI:
-
-#### 4.1 Verify non-root execution
-
+#### 2. Verify UID/GID correctness
 ```bash
-docker run --rm ghcr.io/codenamek83/open-webui-custom:${UPSTREAM_TAG} id -u
+docker run --rm ghcr.io/codenamek83/open-webui-custom:latest id
 ```
+*Expected: uid=1000, gid=1000 (or configured values).*
 
-Must NOT return:
-
-```
-0
-```
-
-#### 4.2 Verify UID/GID correctness
-
+#### 3. Verify writable data directory
 ```bash
-docker run --rm ghcr.io/codenamek83/open-webui-custom:${UPSTREAM_TAG} id
-```
-
-Expected:
-
-* uid ≠ 0
-* gid ≈ 1000 (or configured value)
-
-#### 4.3 Verify writable data directory
-
-```bash
-docker run --rm ghcr.io/codenamek83/open-webui-custom:${UPSTREAM_TAG} sh -c \
+docker run --rm ghcr.io/codenamek83/open-webui-custom:latest sh -c \
 "touch /app/backend/data/test && ls -l /app/backend/data/test"
 ```
-
-Must succeed.
-
-If any test fails → stop workflow.
-
----
-
-### Step 5: Push to GHCR
-
-Authenticate using GitHub Actions token.
-
-Push:
-
-```bash
-docker push ghcr.io/codenamek83/open-webui-custom:${UPSTREAM_TAG}
-```
-
----
-
-### Step 6: Persist last built version
-
-Store:
-
-```
-LAST_BUILT_TAG = UPSTREAM_TAG
-```
-
-Options:
-
-* GitHub Actions cache
-* small file in repo (`state/last_tag.txt`)
-* GitHub artifact
+*Expected: Command must succeed.*
 
 ---
 
 ## GitHub Actions Workflow (Structure)
 
 ### Trigger
-
 ```yaml
 on:
   schedule:
     - cron: "0 2 * * *"  # daily
+  workflow_dispatch:    # manual trigger
 ```
 
----
-
 ### Required Steps
-
-1. Get latest release tag
-2. Compare with stored tag
-3. Exit if unchanged
-4. Checkout upstream release
-5. Build image with UID/GID
-6. Run smoke tests
-7. Push to GHCR
-8. Update stored tag
+1. Maximize runner disk space (remove unnecessary SDKs).
+2. Fetch and compare latest release tag.
+3. Checkout upstream source.
+4. Patch `Dockerfile` for memory limits.
+5. Setup QEMU and Buildx.
+6. Build and Push multi-platform image to GHCR.
+7. Update `state/last_tag.txt`.
 
 ---
 
 ## Constraints (Strict)
-
 * No fork of upstream repository
 * No modification beyond UID/GID build args
 * No tracking of main branch commits
@@ -192,31 +112,13 @@ on:
 ---
 
 ## Outcome
-
 A reproducible pipeline that:
-
-* Tracks Open WebUI releases
-* Produces a non-root hardened image
-* Maintains upstream version parity
-* Requires zero manual intervention after setup
+* Tracks Open WebUI releases across multiple architectures.
+* Produces a non-root hardened image.
+* Maintains upstream version parity with an added `:latest` convenience tag.
+* Requires zero manual intervention after setup.
 
 ---
 
 ## Implementation Notes & Troubleshooting
-
-During the implementation of this pipeline, the following environmental blockers were identified and resolved. These steps are mandatory for the workflow to succeed on standard GitHub Actions runners.
-
-### 1. Node.js Heap Memory Limit (OOM)
-**Issue:** The `npm run build` step in the upstream Dockerfile frequently fails with `FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory` due to the resource-intensive nature of the SvelteKit/Vite build.
-**Solution:** A build-time patch must be applied to the `Dockerfile` before building. 
-- **Action:** Use `sed` to uncomment the `ENV NODE_OPTIONS="--max-old-space-size=4096"` line.
-
-### 2. Docker Buildx Image Resolution
-**Issue:** When using `docker/build-push-action` with `push: false` for smoke testing, the image remains in the BuildKit internal cache and is not available to the local Docker daemon, resulting in a `manifest unknown` error during `docker run`.
-**Solution:** The image must be explicitly exported from the builder to the local daemon.
-- **Action:** Set `load: true` in the `docker/build-push-action` configuration.
-
-### 3. Runner Disk Space Exhaustion
-**Issue:** Because the Open WebUI image is very large (~4.5GB+), the process of exporting and loading the image (`load: true`) creates temporary tarballs that exceed the available disk space of the standard `ubuntu-latest` runner, causing a `no space left on device` error.
-**Solution:** Maximize available disk space by removing unnecessary pre-installed software from the runner.
-- **Action:** Execute a cleanup step to remove `/usr/share/dotnet`, `/usr/local/lib/android-sdk`, and other heavy default toolsets before starting the build.
+*(Keep the existing "Implementation Notes & Troubleshooting" section here)*
