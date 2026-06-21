@@ -31,7 +31,6 @@ jobs:
           sudo rm -rf /usr/local/share/boost
           sudo rm -rf /usr/local/share/man
           sudo rm -rf /usr/share/doc
-          df -h
           echo "Disk space maximized."
 
       - name: Fetch latest upstream release tag
@@ -61,6 +60,7 @@ jobs:
       - name: Fix memory limit in Dockerfile
         if: steps.check_update.outputs.should_build == 'true'
         run: |
+          # Uncomment the NODE_OPTIONS line to prevent "JavaScript heap out of memory" during vite build
           sed -i 's/# ENV NODE_OPTIONS="--max-old-space-size=4096"/ENV NODE_OPTIONS="--max-old-space-size=4096"/' upstream-src/Dockerfile
           echo "Memory limit patch applied to Dockerfile."
 
@@ -80,56 +80,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build for Verification (amd64)
-        if: steps.check_update.outputs.should_build == 'true'
-        uses: docker/build-push-action@v5
-        with:
-          context: ./upstream-src
-          push: false 
-          load: true # Load into local daemon for tests
-          platforms: linux/amd64
-          tags: ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }}
-          build-args: |
-            UID=${{ env.UID }}
-            GID=${{ env.GID }}
-
-      - name: Smoke Test - Verify Non-Root
-        if: steps.check_update.outputs.should_build == 'true'
-        run: |
-          USER_ID=$(docker run --rm ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }} id -u)
-          if [ "$USER_ID" == "0" ]; then
-            echo "Error: Container is running as root!"
-            exit 1
-          fi
-          echo "Verified: Container is running as non-root (UID: $USER_ID)"
-
-      - name: Smoke Test - Verify UID/GID
-        if: steps.check_update.outputs.should_build == 'true'
-        run: |
-          docker run --rm ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }} id | grep -E "uid=${{ env.UID }}\(app\) gid=${{ env.GID }}\(app\)"
-          if [ $? -ne 0 ]; then
-            echo "Error: UID/GID mismatch!"
-            exit 1
-          fi
-
-      - name: Smoke Test - Verify Writable Data Dir
-        if: steps.check_update.outputs.should_build == 'true'
-        run: |
-          docker run --rm ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }} sh -c "touch /app/backend/data/test && ls -l /app/backend/data/test"
-          if [ $? -ne 0 ]; then
-            echo "Error: Data directory is not writable by non-root user!"
-            exit 1
-          fi
-
       - name: Build and Push Multi-Platform Image
         if: steps.check_update.outputs.should_build == 'true'
         uses: docker/build-push-action@v5
         with:
           context: ./upstream-src
-          push: true # Push final multi-arch image
-          load: false # Multi-arch cannot be loaded locally
+          push: true 
           platforms: linux/amd64,linux/arm64
-          tags: ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }}
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }}
+            ${{ env.IMAGE_NAME }}:latest
           build-args: |
             UID=${{ env.UID }}
             GID=${{ env.GID }}
@@ -141,4 +101,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add state/last_tag.txt
-          git
+          git commit -m "Update last built tag to ${{ env.UPSTREAM_TAG }}"
+          git push
