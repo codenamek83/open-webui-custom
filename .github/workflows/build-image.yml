@@ -46,6 +46,13 @@ jobs:
         run: |
           git clone --depth 1 --branch ${{ env.UPSTREAM_TAG }} https://github.com/${{ env.UPSTREAM_REPO }}.git upstream-src
 
+      - name: Fix memory limit in Dockerfile
+        if: steps.check_update.outputs.should_build == 'true'
+        run: |
+          # Uncomment the NODE_OPTIONS line to prevent "JavaScript heap out of memory" during vite build
+          sed -i 's/# ENV NODE_OPTIONS="--max-old-space-size=4096"/ENV NODE_OPTIONS="--max-old-space-size=4096"/' upstream-src/Dockerfile
+          echo "Memory limit patch applied to Dockerfile."
+
       - name: Set up Docker Buildx
         if: steps.check_update.outputs.should_build == 'true'
         uses: docker/setup-buildx-action@v3
