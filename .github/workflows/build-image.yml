@@ -70,7 +70,8 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: ./upstream-src
-          push: false # Build locally first for smoke tests
+          push: false 
+          load: true # <--- FIX: Load the image into the local Docker daemon for smoke tests
           tags: ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }}
           build-args: |
             UID=${{ env.UID }}
