@@ -22,6 +22,18 @@ jobs:
       - name: Checkout custom repo
         uses: actions/checkout@v4
 
+      - name: Maximize Build Space
+        if: always() # Always run this to ensure we have room
+        run: |
+          echo "Cleaning up runner disk space..."
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android-sdk
+          sudo rm -rf /usr/local/share/boost
+          sudo rm -rf /usr/local/share/man
+          sudo rm -rf /usr/share/doc
+          df -h # Show remaining space in logs
+          echo "Disk space maximized."
+
       - name: Fetch latest upstream release tag
         id: get_tag
         run: |
@@ -71,7 +83,7 @@ jobs:
         with:
           context: ./upstream-src
           push: false 
-          load: true # <--- FIX: Load the image into the local Docker daemon for smoke tests
+          load: true
           tags: ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }}
           build-args: |
             UID=${{ env.UID }}
