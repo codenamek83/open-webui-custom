@@ -199,3 +199,24 @@ A reproducible pipeline that:
 * Produces a non-root hardened image
 * Maintains upstream version parity
 * Requires zero manual intervention after setup
+
+---
+
+## Implementation Notes & Troubleshooting
+
+During the implementation of this pipeline, the following environmental blockers were identified and resolved. These steps are mandatory for the workflow to succeed on standard GitHub Actions runners.
+
+### 1. Node.js Heap Memory Limit (OOM)
+**Issue:** The `npm run build` step in the upstream Dockerfile frequently fails with `FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory` due to the resource-intensive nature of the SvelteKit/Vite build.
+**Solution:** A build-time patch must be applied to the `Dockerfile` before building. 
+- **Action:** Use `sed` to uncomment the `ENV NODE_OPTIONS="--max-old-space-size=4096"` line.
+
+### 2. Docker Buildx Image Resolution
+**Issue:** When using `docker/build-push-action` with `push: false` for smoke testing, the image remains in the BuildKit internal cache and is not available to the local Docker daemon, resulting in a `manifest unknown` error during `docker run`.
+**Solution:** The image must be explicitly exported from the builder to the local daemon.
+- **Action:** Set `load: true` in the `docker/build-push-action` configuration.
+
+### 3. Runner Disk Space Exhaustion
+**Issue:** Because the Open WebUI image is very large (~4.5GB+), the process of exporting and loading the image (`load: true`) creates temporary tarballs that exceed the available disk space of the standard `ubuntu-latest` runner, causing a `no space left on device` error.
+**Solution:** Maximize available disk space by removing unnecessary pre-installed software from the runner.
+- **Action:** Execute a cleanup step to remove `/usr/share/dotnet`, `/usr/local/lib/android-sdk`, and other heavy default toolsets before starting the build.
