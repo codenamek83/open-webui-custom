@@ -1,0 +1,113 @@
+name: Build Non-Root Open WebUI Image
+
+on:
+  schedule:
+    - cron: "0 2 * * *" # Daily at 02:00 UTC
+  workflow_dispatch:    # Allows manual trigger for testing
+
+env:
+  UPSTREAM_REPO: open-webui/open-webui
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/open-webui-custom
+  UID: 1000
+  GID: 1000
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Required to update last_tag.txt
+      packages: write  # Required to push to GHCR
+
+    steps:
+      - name: Checkout custom repo
+        uses: actions/checkout@v4
+
+      - name: Fetch latest upstream release tag
+        id: get_tag
+        run: |
+          TAG=$(curl -s https://api.github.com/repos/${{ env.UPSTREAM_REPO }}/releases/latest | jq -r .tag_name)
+          echo "UPSTREAM_TAG=$TAG" >> $GITHUB_ENV
+          echo "Latest tag found: $TAG"
+
+      - name: Check if update is needed
+        id: check_update
+        run: |
+          LAST_TAG=$(cat state/last_tag.txt)
+          if [ "$LAST_TAG" == "${{ env.UPSTREAM_TAG }}" ]; then
+            echo "No new version found. Last built: $LAST_TAG. Skipping build."
+            echo "should_build=false" >> $GITHUB_OUTPUT
+          else
+            echo "New version detected: $LAST_TAG -> ${{ env.UPSTREAM_TAG }}. Proceeding build."
+            echo "should_build=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Checkout upstream source
+        if: steps.check_update.outputs.should_build == 'true'
+        run: |
+          git clone --depth 1 --branch ${{ env.UPSTREAM_TAG }} https://github.com/${{ env.UPSTREAM_REPO }}.git upstream-src
+
+      - name: Set up Docker Buildx
+        if: steps.check_update.outputs.should_build == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: steps.check_update.outputs.should_build == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Image
+        if: steps.check_update.outputs.should_build == 'true'
+        uses: docker/build-push-action@v5
+        with:
+          context: ./upstream-src
+          push: false # Build locally first for smoke tests
+          tags: ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }}
+          build-args: |
+            UID=${{ env.UID }}
+            GID=${{ env.GID }}
+
+      - name: Smoke Test - Verify Non-Root
+        if: steps.check_update.outputs.should_build == 'true'
+        run: |
+          USER_ID=$(docker run --rm ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }} id -u)
+          if [ "$USER_ID" == "0" ]; then
+            echo "Error: Container is running as root!"
+            exit 1
+          fi
+          echo "Verified: Container is running as non-root (UID: $USER_ID)"
+
+      - name: Smoke Test - Verify UID/GID
+        if: steps.check_update.outputs.should_build == 'true'
+        run: |
+          docker run --rm ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }} id | grep -E "uid=${{ env.UID }}\(app\) gid=${{ env.GID }}\(app\)"
+          if [ $? -ne 0 ]; then
+            echo "Error: UID/GID mismatch!"
+            exit 1
+          fi
+
+      - name: Smoke Test - Verify Writable Data Dir
+        if: steps.check_update.outputs.should_build == 'true'
+        run: |
+          docker run --rm ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }} sh -c "touch /app/backend/data/test && ls -l /app/backend/data/test"
+          if [ $? -ne 0 ]; then
+            echo "Error: Data directory is not writable by non-root user!"
+            exit 1
+          fi
+
+      - name: Push to GHCR
+        if: steps.check_update.outputs.should_build == 'true'
+        run: |
+          docker push ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }}
+
+      - name: Update last built version
+        if: steps.check_update.outputs.should_build == 'true'
+        run: |
+          echo "${{ env.UPSTREAM_TAG }}" > state/last_tag.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add state/last_tag.txt
+          git commit -m "Update last built tag to ${{ env.UPSTREAM_TAG }}"
+          git push
