@@ -19,6 +19,10 @@ jobs:
       packages: write  # Required to push to GHCR
 
     steps:
+      # -----------------------------------------------------------------------
+      # 1. RUNNER PREPARATION
+      # Setup the environment and free up disk space for the build process.
+      # -----------------------------------------------------------------------
       - name: Checkout custom repo
         uses: actions/checkout@v4
 
@@ -33,6 +37,10 @@ jobs:
           sudo rm -rf /usr/share/doc
           echo "Disk space maximized."
 
+      # -----------------------------------------------------------------------
+      # 2. VERSION COMPARISON LOGIC
+      # Determine if a newer version exists upstream compared to the last build.
+      # -----------------------------------------------------------------------
       - name: Fetch latest upstream release tag
         id: get_tag
         run: |
@@ -52,6 +60,10 @@ jobs:
             echo "should_build=true" >> $GITHUB_OUTPUT
           fi
 
+      # -----------------------------------------------------------------------
+      # 3. SOURCE PREPARATION
+      # Clone the specific upstream version and apply necessary patches.
+      # -----------------------------------------------------------------------
       - name: Checkout upstream source
         if: steps.check_update.outputs.should_build == 'true'
         run: |
@@ -64,6 +76,10 @@ jobs:
           sed -i 's/# ENV NODE_OPTIONS="--max-old-space-size=4096"/ENV NODE_OPTIONS="--max-old-space-size=4096"/' upstream-src/Dockerfile
           echo "Memory limit patch applied to Dockerfile."
 
+      # -----------------------------------------------------------------------
+      # 4. DOCKER INFRASTRUCTURE SETUP
+      # Configure multi-platform support and authenticate with GHCR.
+      # -----------------------------------------------------------------------
       - name: Set up QEMU
         if: steps.check_update.outputs.should_build == 'true'
         uses: docker/setup-qemu-action@v3
@@ -80,6 +96,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # -----------------------------------------------------------------------
+      # 5. BUILD AND PUBLISH
+      # Build the image for multiple architectures and push to the registry.
+      # -----------------------------------------------------------------------
       - name: Build and Push Multi-Platform Image
         if: steps.check_update.outputs.should_build == 'true'
         uses: docker/build-push-action@v5
@@ -94,6 +114,10 @@ jobs:
             UID=${{ env.UID }}
             GID=${{ env.GID }}
 
+      # -----------------------------------------------------------------------
+      # 6. STATE PERSISTENCE
+      # Commit the latest built tag back to the repository to prevent redundant builds.
+      # -----------------------------------------------------------------------
       - name: Update last built version
         if: steps.check_update.outputs.should_build == 'true'
         run: |
