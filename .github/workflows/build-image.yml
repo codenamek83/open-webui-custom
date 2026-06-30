@@ -72,8 +72,8 @@ jobs:
       - name: Fix memory limit in Dockerfile
         if: steps.check_update.outputs.should_build == 'true'
         run: |
-          # Uncomment the NODE_OPTIONS line to prevent "JavaScript heap out of memory" during vite build
-          sed -i 's/# ENV NODE_OPTIONS="--max-old-space-size=4096"/ENV NODE_OPTIONS="--max-old-space-size=4096"/' upstream-src/Dockerfile
+           # Forcefully insert the memory limit ENV before the build command
+          sed -i '/RUN npm run build/i ENV NODE_OPTIONS="--max-old-space-size=4096"' upstream-src/Dockerfile
           echo "Memory limit patch applied to Dockerfile."
 
       # -----------------------------------------------------------------------
@@ -105,7 +105,7 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: ./upstream-src
-          push: true 
+          push: true
           platforms: linux/amd64,linux/arm64
           tags: |
             ${{ env.IMAGE_NAME }}:${{ env.UPSTREAM_TAG }}
