@@ -73,7 +73,7 @@ jobs:
         if: steps.check_update.outputs.should_build == 'true'
         run: |
           # Forcefully insert the memory limit ENV before the build command
-          sed -i '/npm run build/i ENV NODE_OPTIONS="--max-old-space-size=4096"' upstream-src/Dockerfile
+          sed -i '/npm run build/i ENV NODE_OPTIONS="--max-old-space-size=6144"' upstream-src/Dockerfile
           echo "Memory limit patch applied to Dockerfile."
 
       # -----------------------------------------------------------------------
