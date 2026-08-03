@@ -1,0 +1,120 @@
+name: Build Non-Root Open WebUI Image
+
+on:
+  schedule:
+    - cron: "0 2 * * *" # Daily at 02:00 UTC
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  UPSTREAM_REPO: open-webui/open-webui
+  UID: 1000
+  GID: 1000
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      # 1. CHECKOUT REPOSITORY
+      - name: Checkout custom repo
+        uses: actions/checkout@v4
+
+      # 2. NORMALIZE REPOSITORY OWNER
+      - name: Set lowercase image owner
+        id: repo_info
+        run: |
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+      # 3. FETCH UPSTREAM TAG
+      - name: Fetch latest upstream release tag
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ env.UPSTREAM_REPO }}/releases/latest" | jq -r .tag_name)
+
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            echo "Error: Failed to fetch upstream release tag." >&2
+            exit 1
+          fi
+
+          echo "Latest Open WebUI Tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # 4. AUTHENTICATE TO GHCR
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 5. CHECK EXISTING TAG IN GHCR
+      - name: Check if image tag exists on GHCR
+        id: check_tag
+        run: |
+          IMAGE_TAG="ghcr.io/${{ steps.repo_info.outputs.owner }}/open-webui-custom:${{ steps.version.outputs.tag }}"
+          if docker manifest inspect "$IMAGE_TAG" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Tag $IMAGE_TAG already exists in GHCR."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Tag $IMAGE_TAG does not exist in GHCR."
+          fi
+
+      # 6. EVALUATE BUILD CONDITION
+      - name: Decide whether to build
+        id: decision
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ steps.check_tag.outputs.exists }}" = "true" ]; then
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "No new Open WebUI version to build. Skipping."
+          else
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 7. OPTIONAL: FREE DISK SPACE (Only if building)
+      - name: Free disk space
+        if: steps.decision.outputs.should_run == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android-sdk /usr/local/share/boost
+
+      # 8. PREPARE UPSTREAM SOURCE & PATCH
+      - name: Checkout upstream source
+        if: steps.decision.outputs.should_run == 'true'
+        run: |
+          git clone --depth 1 --branch ${{ steps.version.outputs.tag }} https://github.com/${{ env.UPSTREAM_REPO }}.git upstream-src
+          sed -i '/npm run build/i ENV NODE_OPTIONS="--max-old-space-size=6144"' upstream-src/Dockerfile
+
+      # 9. DOCKER BUILD SETUP
+      - name: Set up QEMU
+        if: steps.decision.outputs.should_run == 'true'
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        if: steps.decision.outputs.should_run == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      # 10. BUILD AND PUSH IMAGE
+      - name: Build and push Docker image
+        if: steps.decision.outputs.should_run == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./upstream-src
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ steps.repo_info.outputs.owner }}/open-webui-custom:latest
+            ghcr.io/${{ steps.repo_info.outputs.owner }}/open-webui-custom:${{ steps.version.outputs.tag }}
+            ghcr.io/${{ steps.repo_info.outputs.owner }}/open-webui-custom:sha-${{ github.sha }}
+          build-args: |
+            UID=${{ env.UID }}
+            GID=${{ env.GID }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
