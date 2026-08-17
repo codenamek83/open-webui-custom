@@ -101,7 +101,19 @@ jobs:
         if: steps.decision.outputs.should_run == 'true'
         uses: docker/setup-buildx-action@v3
 
-      # 10. BUILD AND PUSH IMAGE
+      # 10. EXTRACT DOCKER METADATA
+      - name: Extract Docker metadata
+        if: steps.decision.outputs.should_run == 'true'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ steps.repo_info.outputs.owner }}/open-webui-custom
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.tag }}
+            org.opencontainers.image.documentation=https://docs.openwebui.com
+            vendor.openwebui.upstream_url=https://github.com/open-webui/open-webui
+
+      # 11. BUILD AND PUSH IMAGE
       - name: Build and push Docker image
         if: steps.decision.outputs.should_run == 'true'
         uses: docker/build-push-action@v6
@@ -116,5 +128,6 @@ jobs:
           build-args: |
             UID=${{ env.UID }}
             GID=${{ env.GID }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
