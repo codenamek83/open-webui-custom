@@ -90,7 +90,7 @@ jobs:
         if: steps.decision.outputs.should_run == 'true'
         run: |
           git clone --depth 1 --branch ${{ steps.version.outputs.tag }} https://github.com/${{ env.UPSTREAM_REPO }}.git upstream-src
-          sed -i '/npm run build/i ENV NODE_OPTIONS="--max-old-space-size=6144"' upstream-src/Dockerfile
+          sed -i '/npm run build/i ENV NODE_OPTIONS="--max-old-space-size=4096"' upstream-src/Dockerfile
 
       # 9. DOCKER BUILD SETUP
       - name: Set up QEMU
