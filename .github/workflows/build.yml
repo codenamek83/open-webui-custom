@@ -85,14 +85,28 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android-sdk /usr/local/share/boost
 
+      # 7b. ADD SWAP SPACE (Only if building)
+      - name: Add swap space
+        if: steps.decision.outputs.should_run == 'true'
+        run: |
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+
       # 8. PREPARE UPSTREAM SOURCE & PATCH
       - name: Checkout upstream source
         if: steps.decision.outputs.should_run == 'true'
         run: |
           git clone --depth 1 --branch ${{ steps.version.outputs.tag }} https://github.com/${{ env.UPSTREAM_REPO }}.git upstream-src
-          sed -i '/npm run build/i ENV NODE_OPTIONS="--max-old-space-size=4096"' upstream-src/Dockerfile
+          sed -i '/npm run build/i ENV NODE_OPTIONS="--max-old-space-size=6144"' upstream-src/Dockerfile
 
       # 9. DOCKER BUILD SETUP
+      - name: Set up QEMU
+        if: steps.decision.outputs.should_run == 'true'
+        uses: docker/setup-qemu-action@v3
+
       - name: Set up Docker Buildx
         if: steps.decision.outputs.should_run == 'true'
         uses: docker/setup-buildx-action@v3
@@ -109,28 +123,13 @@ jobs:
             org.opencontainers.image.documentation=https://docs.openwebui.com
             vendor.openwebui.upstream_url=https://github.com/open-webui/open-webui
 
-      - name: Check runner resources
-        if: steps.decision.outputs.should_run == 'true'
-        run: |
-          echo "===== MEMORY ====="
-          free -h
-
-          echo "===== CPU ====="
-          nproc
-
-          echo "===== DISK ====="
-          df -h
-
-          echo "===== DOCKER ====="
-          docker info
-
       # 11. BUILD AND PUSH IMAGE
       - name: Build and push Docker image
         if: steps.decision.outputs.should_run == 'true'
         uses: docker/build-push-action@v6
         with:
           context: ./upstream-src
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ghcr.io/${{ steps.repo_info.outputs.owner }}/open-webui-custom:latest
